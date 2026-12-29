@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'preact/hooks'
-import { S, put, remove, saveSettings, today } from './lib/store.js'
-import { money as money0, parseAmount, ddmm } from './lib/format.js'
+import { S, put, bulkPut, remove, saveSettings, today } from './lib/store.js'
+import { money as money0, parseAmount, ddmm, uid } from './lib/format.js'
 import { CATS, mono, limits, limitsStale, monoStatus, signed } from './lib/mono.js'
+import { readInvoices } from './lib/invoices.js'
 import { Icon, Seg, Sheet, toast, confirmDialog } from './ui.jsx'
 
 const money = (c) => money0(c, { decimals: false, sign: c < 0 ? '−' : '' })
@@ -17,6 +18,14 @@ export function monoHeadline() {
 export function MonoPage() {
   const [edit, setEdit] = useState(null)
   const [editLim, setEditLim] = useState(false)
+  const [read, setRead] = useState(null) // facturas leídas de archivos, para revisar
+  const [busy, setBusy] = useState(false)
+  const pick = async (input) => {
+    const files = [...input.files]; input.value = ''
+    if (!files.length) return
+    setBusy(true)
+    try { setRead(await readInvoices(files)) } finally { setBusy(false) }
+  }
   const s = monoStatus(), lim = limits()
   const over = s.left != null && s.left < 0
   const closed = today() > s.to
@@ -44,7 +53,9 @@ export function MonoPage() {
         </p>
       )}
       {limitsStale() && <button class="notice" onClick={() => setEditLim(true)}>Los topes cargados son del {ddmm(lim.from)} y ARCA ya debería haber publicado otros. Tocá para actualizarlos.</button>}
-      <div class="pad-x wl-actions"><button class="btn primary" onClick={() => setEdit({ date: today(), currency: 'ARS' })}><Icon name="plus" size={18} /> Nueva factura</button></div>
+      <div class="pad-x wl-actions"><button class="btn primary" onClick={() => setEdit({ date: today(), currency: 'ARS' })}><Icon name="plus" size={18} /> Nueva factura</button>
+        <label class={`btn ghost file-btn${busy ? ' busy' : ''}`}>{busy ? 'Leyendo…' : 'Cargar archivos'}<input type="file" multiple disabled={busy} accept=".pdf,.xlsx,.csv,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => pick(e.currentTarget)} /></label></div>
+      <p class="fine pad-x" style="margin-bottom:12px">Con "Cargar archivos" podés elegir varios juntos: los PDF de tus facturas o el listado de emitidos de Mis Comprobantes (ARCA). Se leen en tu teléfono y los revisás antes de guardar.</p>
 
       <section class="card">
         <h2>Facturas de este período</h2>
@@ -63,6 +74,7 @@ export function MonoPage() {
       </section>
 
       <InvoiceSheet f={edit} onClose={() => setEdit(null)} />
+      {read && <ReviewSheet read={read} onClose={() => setRead(null)} />}
       {editLim && <LimitsSheet onClose={() => setEditLim(false)} />}
     </>
   )
@@ -77,7 +89,7 @@ function InvoiceSheet({ f, onClose }) {
   const save = async () => {
     if (!(raw > 0)) return toast('Escribí el monto')
     if (!(ars > 0)) return toast('Poné la cotización de la factura')
-    await put('invoices', { ...(f.id ? { id: f.id } : {}), date: v.date, amount: ars, note: (v.note || '').trim(), credit: !!v.credit, currency: v.currency, origAmount: usd ? raw : null, rate: usd ? rate : null })
+    await put('invoices', { ...(f.id ? { id: f.id, ref: f.ref || null } : {}), date: v.date, amount: ars, note: (v.note || '').trim(), credit: !!v.credit, currency: v.currency, origAmount: usd ? raw : null, rate: usd ? rate : null })
     onClose(); toast(f.id ? 'Factura actualizada' : 'Factura cargada')
   }
   const del = async () => { if (!confirmDialog('¿Borrar esta factura del medidor?')) return; await remove('invoices', f.id); onClose() }
@@ -97,6 +109,42 @@ function InvoiceSheet({ f, onClose }) {
         <label class="sel"><span>Detalle (opcional)</span><input value={v.note || ''} placeholder="Ej: cliente o número" onInput={(e) => setV({ ...v, note: e.currentTarget.value })} /></label>
         {f.id && <button class="btn ghost danger" onClick={del}><Icon name="trash" size={18} /> Borrar</button>}
         <button class="btn primary" onClick={save}>Guardar</button>
+      </div>
+    </Sheet>
+  )
+}
+
+// Lo leído de los archivos: se elige qué guardar y se completa la cotización que falte
+function ReviewSheet({ read, onClose }) {
+  const [rows, setRows] = useState(() => read.rows.map((f, i) => ({ ...f, i, on: !f.known, rateStr: f.rate ? String(f.rate).replace('.', ',') : '' })).sort((a, b) => (a.date < b.date ? -1 : 1)))
+  const set = (i, patch) => setRows((rs) => rs.map((r) => (r.i === i ? { ...r, ...patch } : r)))
+  const rateOf = (r) => { const v = Number(r.rateStr.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return v > 1 ? v : null }
+  const ars = (r) => (r.currency === 'USD' ? (rateOf(r) ? Math.round(r.origAmount * rateOf(r)) : null) : r.amount)
+  const on = rows.filter((r) => r.on), missing = on.filter((r) => ars(r) == null).length
+  const total = on.reduce((s, r) => s + signed({ ...r, amount: ars(r) || 0 }), 0)
+  const save = async () => {
+    const list = on.map((r) => ({ id: uid(), date: r.date, amount: ars(r), note: r.note, credit: !!r.credit, currency: r.currency, origAmount: r.origAmount, rate: r.currency === 'USD' ? rateOf(r) : null, ref: r.ref }))
+    await bulkPut('invoices', list); onClose()
+    toast(`${list.length} ${list.length === 1 ? 'factura cargada' : 'facturas cargadas'}`, { label: 'Deshacer', fn: async () => { for (const f of list) await remove('invoices', f.id) } })
+  }
+  return (
+    <Sheet open title="Revisá las facturas" onClose={onClose}>
+      <div class="form">
+        {read.errors.map((e) => <p class="fine neg"><b>{e.file}</b>: {e.msg}.</p>)}
+        {rows.length > 0 && <p class="fine">Compará fecha y monto con tus facturas. Destildá las que no van.</p>}
+        <ul class="pl-split">
+          {rows.map((r) => (
+            <li class="inv-row">
+              <label class="remember split-part"><input type="checkbox" checked={r.on} onChange={(e) => set(r.i, { on: e.currentTarget.checked })} />
+                <span>{r.note}<small>{ddmm(r.date)}{r.currency === 'USD' ? ` · US$ ${fmtIn(r.origAmount)}` : ''}{r.known ? ' · parece ya cargada' : ''}</small></span>
+                <b class="num">{ars(r) == null ? '—' : money(signed({ ...r, amount: ars(r) }))}</b></label>
+              {r.currency === 'USD' && r.on && <label class="inv-rate">Cotización <input inputmode="decimal" value={r.rateStr} placeholder="La de la factura" onInput={(e) => set(r.i, { rateStr: e.currentTarget.value })} /></label>}
+            </li>
+          ))}
+        </ul>
+        {rows.length > 0
+          ? <button class="btn primary" disabled={!on.length || missing > 0} onClick={save}>{missing ? `Falta la cotización en ${missing}` : `Cargar ${on.length} · ${money(total)}`}</button>
+          : <button class="btn ghost" onClick={onClose}>Cerrar</button>}
       </div>
     </Sheet>
   )

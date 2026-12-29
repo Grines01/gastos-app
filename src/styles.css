@@ -622,3 +622,8 @@ h1, h2, h3, p { margin: 0; }
 .split-part b { white-space: nowrap; }
 .mono-fit { margin-top: 10px; }
 .mono-bar .bud-track { display: block; }
+.pl-split li.inv-row { flex-wrap: wrap; }
+.pl-split li.inv-row label > span { flex: 1; }
+.inv-rate { display: flex; align-items: center; gap: 8px; padding-left: 30px; font-size: 13px; color: var(--ink2); }
+.inv-rate input { width: 130px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface); color: var(--ink); }
+.file-btn.busy { opacity: .6; }
