@@ -19,7 +19,7 @@ App personal de gastos e ingresos. Funciona en el teléfono como app instalada (
 - Aprende reglas: lo que corregís al importar, y lo que coincide con tus cargas, se aplica la próxima vez.
 - Pantalla "Sin categoría": lo importado que quedó sin categoría, con atajos de un toque, selección múltiple y "recordar para este comercio".
 - Resumen: proyección de cierre de mes, tasa de ahorro, gasto variable por día, peso de los fijos, comparación en dólares (MEP promedio del mes), categorías por encima de lo habitual, gastos más grandes y meses cubiertos por tus saldos.
-- Monotributo: facturas emitidas contra el tope de tu categoría, para los 12 meses de la próxima recategorización. Los topes se editan en la app.
+- Monotributo: facturas emitidas contra el tope de tu categoría, para los 12 meses de la próxima recategorización. Los topes se editan en la app. Lee varios PDF juntos o el listado de Mis Comprobantes, siempre en el teléfono.
 - Reparto de comisiones según tu plan: al cargar una, marcás lo que vas apartando.
 - Backup a archivo JSON y export a CSV (se puede reimportar sin pérdidas).
 
