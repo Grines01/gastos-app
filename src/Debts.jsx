@@ -58,11 +58,11 @@ function SplitCard({ t, onEdit }) {
           return (
             <li class={isOpen(p) ? '' : 'sp-done'}>
               <div class="sp-row">
-                <span class="sp-name">{p.name}<small>{inc ? `Pagó el ${ddmm(inc.date)}` : p.paidId ? 'Pagó' : p.waived ? 'No te debe' : <>Te debe{!match && <> · <button class="sp-waive" onClick={() => waive(t, i)}>no me debe</button></>}</>}</small></span>
+                <span class="sp-name">{p.name}<small>{inc ? `Pagó el ${ddmm(inc.date)}` : p.waived ? 'No te debe' : <>Te debe{!match && <> · <button class="sp-waive" onClick={() => waive(t, i)}>no me debe</button></>}</>}</small></span>
                 <b class="num">{money(p.amount)}</b>
                 {isOpen(p) ? <button class="btn sm primary" onClick={() => markPaid(t, i)}>Me pagó</button>
                   : inc ? <button class="sp-ok" onClick={() => onEdit(inc)} aria-label={`Ver el reintegro de ${p.name}`}>✓</button>
-                  : p.waived ? <button class="link-btn inline" onClick={() => waive(t, i, false)}>Deshacer</button> : <span class="sp-ok">✓</span>}
+                  : <button class="link-btn inline" onClick={() => waive(t, i, false)}>Deshacer</button>}
               </div>
               {match && (
                 <div class="sp-match">

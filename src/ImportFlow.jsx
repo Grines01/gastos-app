@@ -165,7 +165,7 @@ function ImportRow({ r, update }) {
         {r.it.currency === 'USD' && <p class="imp-note">US$ {(r.it.origAmount / 100).toLocaleString('es-AR')}{r.it.rate ? ` a ${r.it.rate.toLocaleString('es-AR')}` : ''}</p>}
         {st && (
           <p class={`imp-status s-${r.status}`}>
-            {r.hint || st}{r.match ? `: ${ddmm(r.match.date)} · ${catById(r.match.categoryId)?.name || 'sin categoría'}${r.match.note ? ` · ${r.match.note}` : ''} · ${money(r.match.amount)}` : ''}
+            {r.hint || st}{r.match ? `: ${ddmm(r.match.date)} · ${r.match.type === 'transfer' ? 'Transferencia' : catById(r.match.categoryId)?.name || 'sin categoría'}${r.match.note ? ` · ${r.match.note}` : ''} · ${money(r.match.amount)}` : ''}
           </p>
         )}
         <div class="imp-ctrls">

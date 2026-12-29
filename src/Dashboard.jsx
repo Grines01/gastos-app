@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { S, tagById, balances, catById } from './lib/store.js'
 import { money as money0, today, monthName, monthShort, pad, shortDate, toUsd, compactMoney } from './lib/format.js'
-import { spendEntries, incomeEntries } from './lib/metrics.js'
+import { spendEntries, incomeEntries, projectClose } from './lib/metrics.js'
 import { getSeries, monthlyAvg, RATE_KINDS } from './lib/rates.js'
 import { Bars, Lines, HBars, Legend, StackBars, Waterfall } from './charts.jsx'
 import { Icon, Seg } from './ui.jsx'
@@ -69,7 +69,7 @@ export function Dashboard({ anchor, setAnchor, openAccounts, openBudgets, openCa
   const inc3 = prevKeys.reduce((s, k) => s + sumM(inc, k), 0), exp3 = prevKeys.reduce((s, k) => s + sumM(exp, k), 0)
   const avgSave = inc3 > 0 ? (inc3 - exp3) / inc3 : null
   // ---- proyección de cierre: fijos habituales + ritmo diario de los variables
-  const projected = isCurrentMonth && dayNow >= 3 ? Math.max(fixed, avgFixed) + (variable / dayNow) * daysCur : null
+  const projected = isCurrentMonth && dayNow >= 3 ? projectClose({ entries: exp.filter((e) => e.date.startsWith(cur)), isFixed, avgSpent, avgFixed, dayNow, days: daysCur }) : null
   const saveRate = earned > 0 ? (earned - spent) / earned : null
   const daily = variable / Math.max(1, dayNow)
   const fxCur = fx?.[cur] || (fx ? Object.values(fx).at(-1) : null)

@@ -616,3 +616,9 @@ h1, h2, h3, p { margin: 0; }
 .pl-wealth small { color: var(--muted); font-size: 12.5px; }
 .pl-wealth i { font-style: normal; color: var(--muted); font-size: 20px; }
 .banner-more { display: block; width: 100%; text-align: left; font-size: 13px; color: var(--muted); padding: 2px 4px 10px; }
+
+/* reparto de una comisión y monotributo */
+.split-part { flex: 1; width: 100%; }
+.split-part b { white-space: nowrap; }
+.mono-fit { margin-top: 10px; }
+.mono-bar .bud-track { display: block; }

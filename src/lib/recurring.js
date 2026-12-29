@@ -18,6 +18,14 @@ export function words(t) {
     .split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !/\d/.test(w) && !STOP.has(w)))]
 }
 
+// Palabra con que se reconoce un recurrente. A diferencia de words(), acepta las de 3 letras (gas, luz, gym)
+// y "mantenimiento"; solo evita las que dicen poco ("pago", "tarjeta") si el nombre tiene otra mejor.
+const KEY_STOP = new Set(['subscripcion', 'suscripcion', 'cuenta', 'pago', 'compra', 'tarjeta', 'debito', 'credito', 'automatico', 'transferencia', 'mensual', 'cuota', 'para', 'abono', 'servicio', 'sobre', 'impuesto', 'del', 'los', 'las', 'por', 'con'])
+const tokens = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 3)
+export const keyFrom = (s) => { const ws = tokens(s); return ws.find((w) => !KEY_STOP.has(w)) || ws[0] || '' }
+const keyOf = (r) => (r.key && !KEY_STOP.has(r.key) ? r.key : keyFrom(r.name) || r.key)
+export const matchesKey = (r, t) => { const k = keyOf(r); return !!k && tokens(`${t.note || ''} ${t.rawDesc || ''}`).includes(k) }
+
 // Fechas en que toca el pago entre from y to (inclusive)
 export function occurrences(r, from, to) {
   const out = []
@@ -52,7 +60,7 @@ export function findPayment(r, date, txs) {
     const dd = dnum(t.date) - d0
     if (dd < -winBefore || dd > winAfter) continue
     if (t.recurringId === r.id) return t
-    if (!r.key || !words(t).includes(r.key)) continue
+    if (!matchesKey(r, t)) continue
     const okAmt = r.currency === 'USD' && t.currency === 'USD' && t.origAmount ? Math.abs(t.origAmount - r.origAmount) <= r.origAmount * 0.6
       : r.amount ? t.amount >= r.amount * 0.4 && t.amount <= r.amount * 2.5 : true
     if (okAmt && (!best || Math.abs(dnum(best.date) - d0) > Math.abs(dd))) best = t

@@ -17,11 +17,12 @@ db.version(2).stores({ budgets: 'id, categoryId' })
 db.version(3).stores({ cards: 'id' })
 db.version(4).stores({ recurring: 'id' })
 db.version(5).stores({ snapshots: 'id, date' }) // fotos del patrimonio
+db.version(6).stores({ invoices: 'id, date' }) // facturas del monotributo
 
-const TABLES = ['accounts', 'categories', 'tags', 'txs', 'rules', 'batches', 'budgets', 'cards', 'recurring', 'snapshots']
+const TABLES = ['accounts', 'categories', 'tags', 'txs', 'rules', 'batches', 'budgets', 'cards', 'recurring', 'snapshots', 'invoices']
 
 // Todo el estado vive en memoria (son pocos miles de filas); IndexedDB es la persistencia.
-export const S = { ready: false, accounts: [], categories: [], tags: [], txs: [], rules: [], batches: [], budgets: [], cards: [], recurring: [], snapshots: [], settings: {}, v: 0 }
+export const S = { ready: false, accounts: [], categories: [], tags: [], txs: [], rules: [], batches: [], budgets: [], cards: [], recurring: [], snapshots: [], invoices: [], settings: {}, v: 0 }
 const listeners = new Set()
 function emit() { S.v++; listeners.forEach((f) => f()) }
 
@@ -39,6 +40,7 @@ function sortAll() {
   S.categories.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
   S.accounts.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
   S.tags.sort((a, b) => a.name.localeCompare(b.name, 'es'))
+  S.invoices.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
   S.snapshots.sort((a, b) => (a.date < b.date ? -1 : 1))
 }
 

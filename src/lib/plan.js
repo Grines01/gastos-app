@@ -59,7 +59,7 @@ export function goalProgress(g, p = plan(), t0 = today()) {
   return { current, expected, pct: g.amountUsd ? current / g.amountUsd : 0, status, monthsLeft, left, needMonthly: monthsLeft > 0 ? left / monthsLeft : left, behind: Math.max(0, expected - current) }
 }
 
-// Reparto de un cobro (comisión): lo de una meta ya cumplida pasa a la meta de largo plazo
+// Reparto de un cobro (comisión): lo de una meta ya cumplida, o lo que le sobra al completarse, pasa a la meta de largo plazo
 export function splitIncome(amountUsd, p = plan()) {
   const rows = new Map()
   for (const s of p.split || []) {
@@ -74,7 +74,43 @@ export function splitIncome(amountUsd, p = plan()) {
     r.pct += s.pct; if (done && to !== s.to) r.moved.push(g.name)
     rows.set(to, r)
   }
-  return [...rows.values()].map((r) => ({ ...r, usd: (amountUsd * r.pct) / 100 }))
+  const out = [...rows.values()].map((r) => ({ ...r, usd: (amountUsd * r.pct) / 100 }))
+  for (const r of [...out]) {
+    const g = p.goals.find((x) => x.id === r.to)
+    const fb = [].concat(p.splitFallback || []).find((id) => id !== r.to && p.goals.some((x) => x.id === id && goalProgress(x, p).status !== 'done'))
+    if (!g || g.kind === 'budget' || !fb) continue
+    const { left } = goalProgress(g, p)
+    if (left == null || r.usd <= left) continue
+    let f = out.find((x) => x.to === fb)
+    if (!f) out.push((f = { to: fb, label: p.goals.find((x) => x.id === fb).name, pct: 0, moved: [], usd: 0 }))
+    f.usd += r.usd - left; f.extra = [...(f.extra || []), g.name]; r.usd = left; r.capped = true
+  }
+  return out
+}
+
+// ---------- comisiones para repartir ----------
+// Una comisión es un ingreso cuya categoría dice "comisión". Desde que existe el plan, cada una se reparte una vez.
+// Lo hecho queda en planState.splits[id del ingreso] = { rows: [{ to, label, pct, usd, done }] }
+export const isCommission = (t) => !!plan()?.split?.length && t.type === 'income' && !t.splitOf && /comision/.test(norm(S.categories.find((c) => c.id === t.categoryId)?.name))
+export function splitOf(t) {
+  const usd = usdOf(t), saved = planState().splits?.[t.id]
+  // si ya apartaste algo, el reparto queda como estaba; si no, sigue al monto y al avance de hoy
+  return { usd, rows: saved?.rows.some((r) => r.done) ? saved.rows : splitIncome(usd).map((r) => ({ ...r, done: false })) }
+}
+export function pendingSplits(t0 = today()) {
+  const since = plan()?.createdAt || ''
+  return S.txs.filter((t) => t.date >= since && t.date <= t0 && isCommission(t) && !splitOf(t).rows.every((r) => r.done))
+}
+// Marca (o desmarca) una parte. En las metas que se llevan a mano, también suma (o resta) lo apartado
+export function togglePart(t, to) {
+  const st = planState(), rows = splitOf(t).rows.map((r) => (r.to === to ? { ...r, done: !r.done } : r))
+  const r = rows.find((x) => x.to === to), g = plan().goals.find((x) => x.id === to)
+  const next = { ...st, splits: { ...(st.splits || {}), [t.id]: { rows } } }
+  if (g && g.kind !== 'budget' && g.source === 'manual') {
+    const cur = st.saved?.[to] ?? g.startUsd ?? 0
+    next.saved = { ...(st.saved || {}), [to]: Math.max(0, Math.round((cur + (r.done ? r.usd : -r.usd)) * 100) / 100) }
+  }
+  return next
 }
 
 // En qué escenario estás: promedio de los últimos 3 meses completos (ingresos sin reintegros, gasto real), en US$

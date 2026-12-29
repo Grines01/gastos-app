@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks'
-import { S, saveSettings, today } from './lib/store.js'
+import { S, saveSettings, catById, today } from './lib/store.js'
 import { parseAmount, monthName } from './lib/format.js'
-import { plan, planState, parsePlan, goalProgress, splitIncome, actuals, nearestScenario, dueReminders, upcomingReminders } from './lib/plan.js'
+import { plan, planState, parsePlan, goalProgress, splitIncome, actuals, nearestScenario, dueReminders, upcomingReminders, splitOf, pendingSplits, togglePart } from './lib/plan.js'
 import { wealthHeadline } from './Wealth.jsx'
 import { Sheet, toast, confirmDialog } from './ui.jsx'
 
@@ -21,7 +21,7 @@ export function planHeadline() {
   if (!p) return null
   const due = dueReminders(p)
   const late = p.goals.map((g) => ({ g, pr: goalProgress(g, p) })).filter((x) => x.pr.status === 'late' || x.pr.status === 'over')
-  return { due, late }
+  return { due, late, splits: pendingSplits().length }
 }
 
 export function PlanPage({ openWealth }) {
@@ -50,6 +50,8 @@ export function PlanPage({ openWealth }) {
   const late = goals.filter((x) => x.pr.status === 'late' || x.pr.status === 'over')
   const act = actuals(), sc = act.hasData ? nearestScenario(act, p) : null
   const amt = parseAmount(cobro) / 100
+  const toSplit = pendingSplits()
+  const [split, setSplit] = useState(null)
   const parts = amt > 0 ? splitIncome(amt, p) : []
 
   return (
@@ -65,6 +67,16 @@ export function PlanPage({ openWealth }) {
           <h2>Te toca ahora</h2>
           <ul class="pl-rem">
             {due.map((r) => <li><span><small>{ddmm(r.date)}</small>{r.text}</span><button class="btn sm primary" onClick={() => markDone(r.key)}>Hecho</button></li>)}
+          </ul>
+        </section>
+      )}
+
+      {toSplit.length > 0 && (
+        <section class="card">
+          <h2>Comisiones para repartir</h2>
+          <ul class="wl-list">
+            {toSplit.map((t) => { const { usd: u, rows } = splitOf(t), n = rows.filter((r) => r.done).length
+              return <li><button onClick={() => setSplit(t.id)}><span>{t.note || catById(t.categoryId)?.name}<small>{ddmm(t.date)} · {n ? `${n} de ${rows.length} partes apartadas` : 'sin repartir'}</small></span><b class="num">{usd(u)}</b></button></li> })}
           </ul>
         </section>
       )}
@@ -101,11 +113,11 @@ export function PlanPage({ openWealth }) {
       {p.split?.length > 0 && (
         <section class="card">
           <h2>Repartir un cobro</h2>
-          <p class="fine">Cuando entra una comisión, escribila y te digo cuánto va a cada lado.</p>
+          <p class="fine">Probá con cualquier monto. Las comisiones que cargás como ingreso aparecen solas para repartir.</p>
           <label class="sel"><span>Comisión cobrada</span><span class="affix"><i>US$</i><input inputmode="decimal" value={cobro} placeholder="0" onInput={(e) => setCobro(e.currentTarget.value)} /></span></label>
           {parts.length > 0 && (
             <ul class="pl-split">
-              {parts.map((r) => <li><span>{r.label}<small>{r.pct}%{r.moved.length ? ` · incluye lo de ${r.moved.join(' y ')} (ya cumplida)` : ''}</small></span><b class="num">{usd(r.usd)}</b></li>)}
+              {parts.map((r) => <li><span>{r.label}<small>{r.pct}%{r.moved.length ? ` · incluye lo de ${r.moved.join(' y ')} (ya cumplida)` : ''}{capText(r)}</small></span><b class="num">{usd(r.usd)}</b></li>)}
             </ul>
           )}
         </section>
@@ -141,8 +153,34 @@ export function PlanPage({ openWealth }) {
       )}
 
       <div class="pad-x rv-foot">{picker('Cargar otro plan')}</div>
+      <SplitSheet id={split} onClose={() => setSplit(null)} />
       <GoalSheet key={edit?.id || 'none'} g={edit} onClose={() => setEdit(null)} />
     </>
+  )
+}
+
+const capText = (r) => `${r.capped ? ' · con esto se completa' : ''}${r.extra ? ` · incluye lo que sobra de ${r.extra.join(' y ')}` : ''}`
+
+// Cómo repartir una comisión cargada: se marca cada parte al apartarla
+export function SplitSheet({ id, onClose }) {
+  const t = id && S.txs.find((x) => x.id === id)
+  if (!t || !plan()) return null
+  const { usd: total, rows } = splitOf(t)
+  const all = rows.every((r) => r.done)
+  return (
+    <Sheet open title={`Repartir ${usd(total)}`} onClose={onClose}>
+      <div class="form">
+        <p class="fine">Marcá cada parte cuando la apartes o la transfieras. Lo que quede sin marcar te espera en Plan.</p>
+        <ul class="pl-split">
+          {rows.map((r) => {
+            const g = plan().goals.find((x) => x.id === r.to)
+            return <li><label class="remember split-part"><input type="checkbox" checked={r.done} onChange={() => saveSettings({ planState: togglePart(t, r.to) })} />
+              <span>{r.label}<small>{r.pct}%{capText(r)}{g?.source === 'manual' ? ' · se suma a lo apartado' : ''}</small></span><b class="num">{usd(r.usd)}</b></label></li>
+          })}
+        </ul>
+        <button class={`btn ${all ? 'primary' : 'ghost'}`} onClick={onClose}>{all ? 'Listo' : 'Seguir después'}</button>
+      </div>
+    </Sheet>
   )
 }
 
