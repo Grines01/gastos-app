@@ -171,7 +171,8 @@ const splitTags = (v) => (v ? String(v).split(/[,;|]/).map((s) => s.trim()).filt
 // ---------- reglas ----------
 export function findRule(key) {
   let best = null
-  for (const r of S.rules) if (r.pattern && key.includes(r.pattern) && (!best || r.pattern.length > best.pattern.length)) best = r
+  const has = (p) => ` ${key} `.replace(/\*/g, ' ').includes(` ${p.replace(/\*/g, ' ').trim()} `) // palabras enteras: "dia" no es "diagonal"
+  for (const r of S.rules) if (r.pattern && has(r.pattern) && (!best || r.pattern.length > best.pattern.length)) best = r
   return best
 }
 
@@ -217,9 +218,12 @@ export function propose(items, { format, accountId }) {
   // posibles duplicados contra lo ya cargado (cualquier cuenta)
   const cands = []
   rows.forEach((row, ri) => {
-    if (row.status !== 'new' || row.type === 'transfer') return
+    if (row.status !== 'new') return
+    const out = row.it.amount < 0 || row.it.transfer
     for (const t of S.txs) {
-      if (t.type !== (row.it.amount < 0 ? 'expense' : 'income')) continue
+      // una transferencia ya cargada desde (o hacia) esta cuenta también es el mismo movimiento
+      const isTr = t.type === 'transfer' && (out ? t.accountId : t.toAccountId) === row.accountId
+      if (!isTr && (row.type === 'transfer' || t.type !== (out ? 'expense' : 'income'))) continue
       const dd = Math.abs(daysBetween(t.date, row.it.date)); if (dd > 4) continue
       const da = Math.abs(t.amount - row.amount)
       // dos extractos distintos (ej: Santander y Mercado Pago) solo se pisan si el monto es idéntico al centavo
@@ -230,7 +234,7 @@ export function propose(items, { format, accountId }) {
       }
       const exact = da <= 100
       const approx = dd <= 1 && da / row.amount <= 0.02
-      if (exact || approx) cands.push({ ri, t, score: (exact ? 0 : 10) + dd + da / row.amount })
+      if (exact || approx) cands.push({ ri, t, score: (exact ? 0 : 10) + (isTr && row.type !== 'transfer' ? 0.5 : 0) + dd + da / row.amount })
     }
   })
   cands.sort((a, b) => a.score - b.score)
@@ -241,6 +245,7 @@ export function propose(items, { format, accountId }) {
     const row = rows[c.ri]
     row.status = 'dup'; row.match = c.t; row.include = false
     if (!row.categoryId && c.t.categoryId) row.categoryId = c.t.categoryId
+    if (c.t.type === 'transfer' && row.type !== 'transfer') { row.type = 'transfer'; row.categoryId = null; row.toAccountId = row.it.amount < 0 ? c.t.toAccountId : c.t.accountId }
   }
   // un pago del banco que cargaste como dos movimientos (ej: expensas ordinarias + extraordinarias)
   for (const row of rows) {

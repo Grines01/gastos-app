@@ -49,9 +49,10 @@ async function checkReminders() {
           : `Vence ${when(n)} (${ddmm(date)}).${cuotas ? ` Cuotas programadas: ${money(cuotas)}.` : ''}` })
       }
     }
-    // gastos compartidos: ¿te pagaron?
+    // gastos compartidos: ¿te pagaron? (si el reintegro se borró, la deuda sigue)
+    const ids = new Set(txs.map((t) => t.id))
     for (const t of txs) {
-      const open = (t.type === 'expense' && t.split?.people || []).filter((p) => !p.paidId && !p.waived)
+      const open = (t.type === 'expense' && t.split?.people || []).filter((p) => !(p.paidId && ids.has(p.paidId)) && !p.waived)
       if (!open.length || t.date > today) continue
       const age = between(t.date, today)
       const due = [2, 7].filter((d) => age >= d)

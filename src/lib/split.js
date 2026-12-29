@@ -19,7 +19,9 @@ export function shares(total, names, me = true) {
   return { mine: total - per * names.length, each: names.map(() => per) }
 }
 
-export const isOpen = (p) => !p.paidId && !p.waived
+// Pagó si su reintegro sigue cargado: al borrarlo, la deuda vuelve a figurar
+export const isPaid = (p) => !!p.paidId && S.txs.some((x) => x.id === p.paidId)
+export const isOpen = (p) => !p.waived && !isPaid(p)
 export const owedOf = (t) => (t.split?.people || []).filter(isOpen).reduce((s, p) => s + p.amount, 0)
 
 // Gastos compartidos con alguien que todavía no pagó (más viejos primero)

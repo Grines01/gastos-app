@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { useStore, load, setFx } from './lib/store.js'
 import { getSeries, monthlyAvg } from './lib/rates.js'
-import { defaultPeriod } from './lib/period.js'
+import { defaultPeriod, range, inRange } from './lib/period.js'
+import { today } from './lib/format.js'
 import { Home } from './Home.jsx'
 import { Movs } from './Movs.jsx'
 import { Dashboard } from './Dashboard.jsx'
@@ -15,7 +16,7 @@ import { askReminderCheck, cardAlerts } from './Cards.jsx'
 import { pendingThisMonth } from './Future.jsx'
 import { owedSummary } from './lib/split.js'
 import { reviewProgress } from './Review.jsx'
-import { planHeadline, PlanPage } from './Plan.jsx'
+import { planHeadline, PlanPage, SplitSheet } from './Plan.jsx'
 import { Icon, Toaster, openSheets } from './ui.jsx'
 
 const EMPTY_FILTER = { type: 'all', categoryId: null, accountId: null, tagId: null, q: '' }
@@ -31,9 +32,25 @@ export function App() {
   const [morePage, setMorePage] = useState(null)
   const [pending, setPending] = useState(false)
   const [dashMonth, setDashMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
+  const [splitFor, setSplitFor] = useState(null) // comisión recién cargada: cómo repartirla
   const [returnTo, setReturnTo] = useState(null) // pestaña a la que vuelve "atrás" (p. ej. de Movimientos a Resumen)
 
   useEffect(() => { load() }, [])
+  // la app puede quedar abierta días: si al volver cambió la fecha y estabas viendo el período actual, sigue al nuevo
+  const lastDay = useRef(today())
+  useEffect(() => {
+    const onBack = () => {
+      const t0 = today(), was = lastDay.current
+      if (document.visibilityState === 'hidden' || t0 === was) return
+      lastDay.current = t0
+      setPeriod((p) => (p.kind !== 'custom' && inRange(was, range(p)) ? { ...p, anchor: t0 } : p))
+      const d = new Date()
+      setDashMonth((a) => (`${a.getFullYear()}-${a.getMonth() + 1}` === `${+was.slice(0, 4)}-${+was.slice(5, 7)}` ? new Date(d.getFullYear(), d.getMonth(), 1) : a))
+    }
+    document.addEventListener('visibilitychange', onBack)
+    window.addEventListener('focus', onBack)
+    return () => { document.removeEventListener('visibilitychange', onBack); window.removeEventListener('focus', onBack) }
+  }, [])
   // promedio mensual del dólar elegido (Inicio en dólares y presupuestos en USD); queda guardado en el teléfono
   const rateKind = S.settings.rateKind || 'bolsa'
   // al abrir la app, que el service worker revise si hay que avisar de un cierre o vencimiento
@@ -62,18 +79,20 @@ export function App() {
   const install = async () => { installEvt.prompt(); await installEvt.userChoice; setInstallEvt(null) }
   // botón "atrás" de Android: mientras haya algo abierto (pestaña, hoja, pantalla) dejamos UNA entrada
   // "trampa" en el historial; cada "atrás" la consume, cierra la capa de arriba y, si queda algo abierto, la repone.
-  const layers = (tab !== 'home' ? 1 : 0) + (morePage ? 1 : 0) + (importing ? 1 : 0) + (pending ? 1 : 0) + (sheet ? 1 : 0)
+  const splitId = splitFor && S.txs.some((t) => t.id === splitFor) ? splitFor : null // si la deshiciste, no hay qué repartir
+  const layers = (tab !== 'home' ? 1 : 0) + (morePage ? 1 : 0) + (importing ? 1 : 0) + (pending ? 1 : 0) + (sheet ? 1 : 0) + (splitId ? 1 : 0)
   const trap = useRef(false)
   // useLayoutEffect: la trampa queda puesta en el mismo instante en que se abre la capa (useEffect espera al próximo cuadro)
   useLayoutEffect(() => { if (layers > 0 && !trap.current) { history.pushState({ trap: true }, ''); trap.current = true } })
   // el listener se registra una vez y lee siempre el estado más reciente
   const nav = useRef()
-  nav.current = { sheet, importing, pending, morePage, tab, returnTo }
+  nav.current = { splitId, sheet, importing, pending, morePage, tab, returnTo }
   useEffect(() => {
     const onPop = () => {
       const n = nav.current
       trap.current = false
-      if (n.sheet) setSheet(null)
+      if (n.splitId) setSplitFor(null)
+      else if (n.sheet) setSheet(null)
       else if (openSheets.length) { openSheets.at(-1).close(); history.pushState({ trap: true }, ''); trap.current = true }
       else if (n.importing) setImporting(false)
       else if (n.pending) setPending(false)
@@ -89,7 +108,7 @@ export function App() {
   const nPending = S.txs.filter(isPending).length
   const nDupes = dupeGroups().length
   const openPending = () => setPending(true)
-  const planDue = planHeadline()?.due.length || 0
+  const ph = planHeadline(), planDue = ph ? ph.due.length + ph.splits : 0
   const go = (t) => { setTab(t); setMorePage(null); setReturnTo(null); window.scrollTo(0, 0) }
   const fromDash = (t) => { go(t); setReturnTo('dash') }
   const setMore = (p) => { if (p) return setMorePage(p); setMorePage(null); if (returnTo) { setTab(returnTo); setReturnTo(null) } }
@@ -132,12 +151,13 @@ export function App() {
             <button class={tab === 'movs' ? 'on' : ''} onClick={() => go('movs')}><Icon name="list" /><span>Movimientos</span>{nPending > 0 && <i class="nav-badge" aria-label={`${nPending} sin categoría`}>{nPending > 99 ? '99+' : nPending}</i>}</button>
             <button class="fab" onClick={() => setSheet({ type: tab === 'home' ? kind : 'expense' })} aria-label="Cargar movimiento"><Icon name="plus" size={28} stroke={2.5} /></button>
             <button class={tab === 'dash' ? 'on' : ''} onClick={() => go('dash')}><Icon name="chart" /><span>Resumen</span></button>
-            <button class={tab === 'plan' ? 'on' : ''} onClick={() => go('plan')}><Icon name="flag" /><span>Plan</span>{planDue > 0 && <i class="nav-badge" aria-label={`${planDue} recordatorios`}>{planDue}</i>}</button>
+            <button class={tab === 'plan' ? 'on' : ''} onClick={() => go('plan')}><Icon name="flag" /><span>Plan</span>{planDue > 0 && <i class="nav-badge" aria-label={`${planDue} pendientes`}>{planDue}</i>}</button>
             <button class={tab === 'more' ? 'on' : ''} onClick={() => go('more')}><Icon name="more" /><span>Más</span></button>
           </nav>
         </>
       )}
-      <TxSheet open={!!sheet} tx={sheet?.tx} initialType={sheet?.type || 'expense'} onClose={() => setSheet(null)} />
+      <TxSheet open={!!sheet} tx={sheet?.tx} initialType={sheet?.type || 'expense'} onClose={() => setSheet(null)} onCommission={setSplitFor} />
+      <SplitSheet id={splitId} onClose={() => setSplitFor(null)} />
       <Toaster />
     </>
   )

@@ -36,6 +36,18 @@ export function incomeEntries(txs = S.txs, upto = today()) {
   return txs.filter((t) => t.type === 'income' && t.date <= upto && !isRefund(t, rc))
 }
 
+// Proyección de cierre del mes: fijos habituales + ritmo diario de los variables.
+// Un gasto único grande (más del 10% de lo que gastás por mes: un viaje, un arreglo) se suma una vez, no se repite cada día.
+export function projectClose({ entries, isFixed, avgSpent, avgFixed, dayNow, days }) {
+  let fixed = 0, variable = 0, once = 0
+  for (const e of entries) {
+    if (isFixed(e)) fixed += e.amount
+    else if (!e.refund && avgSpent > 0 && e.amount > avgSpent * 0.1) once += e.amount
+    else variable += e.amount
+  }
+  return Math.max(fixed, avgFixed) + once + (Math.max(0, variable) / dayNow) * days
+}
+
 // Monto atípico: más de 10 veces la mediana de esa categoría en los últimos 6 meses (con al menos 3 gastos)
 export function unusualAmount(t, txs = S.txs) {
   if (t.type !== 'expense' || !t.categoryId || t.installment) return null

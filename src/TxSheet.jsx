@@ -5,12 +5,13 @@ import { installmentDates, splitAmount } from './lib/cards.js'
 import { fetchRate, RATE_KINDS } from './lib/rates.js'
 import { Sheet, Seg, Icon, toast } from './ui.jsx'
 import { dupesOf } from './Dupes.jsx'
-import { shares, knownNames, cleanName, norm, owedOf } from './lib/split.js'
+import { shares, knownNames, cleanName, norm, owedOf, isPaid } from './lib/split.js'
 import { unusualAmount } from './lib/metrics.js'
+import { isCommission } from './lib/plan.js'
 
 const TYPE_LABEL = { expense: 'Gasto', income: 'Ingreso', transfer: 'Transferencia' }
 
-export function TxSheet({ open, tx, initialType = 'expense', onClose }) {
+export function TxSheet({ open, tx, initialType = 'expense', onClose, onCommission }) {
   const editing = !!tx?.id
   const [type, setType] = useState(initialType)
   const [amountStr, setAmountStr] = useState('')
@@ -32,6 +33,7 @@ export function TxSheet({ open, tx, initialType = 'expense', onClose }) {
   const [nameStr, setNameStr] = useState('')
   const [me, setMe] = useState(true)
   const amountRef = useRef()
+  const manualRate = useRef(false) // la escribiste vos: no se pisa
 
   // se inicializa antes de pintar: así no se ve un instante el movimiento anterior ni se pisa lo que ya escribiste
   useLayoutEffect(() => {
@@ -41,7 +43,7 @@ export function TxSheet({ open, tx, initialType = 'expense', onClose }) {
     setCurrency(t.currency || 'ARS')
     setAmountStr(t.id || t.amount ? fmtInput(t.currency === 'USD' ? t.origAmount : t.amount) : '') // también si viene precargado ("Ya lo pagué")
     setRateStr(t.rate ? String(t.rate).replace('.', ',') : '')
-    setRateState('idle')
+    setRateState('idle'); manualRate.current = false
     setDate(t.date || today())
     setAccountId(t.accountId || defaultAccountId())
     setToAccountId(t.toAccountId || S.accounts.find((a) => a.id !== (t.accountId || defaultAccountId()) && !a.archived)?.id || null)
@@ -57,15 +59,20 @@ export function TxSheet({ open, tx, initialType = 'expense', onClose }) {
 
   // cotización automática al elegir USD
   useEffect(() => {
-    if (!open || currency !== 'USD' || (editing && rateStr && rateState === 'idle')) return
+    if (!open || currency !== 'USD' || manualRate.current || (editing && tx.rate)) return
     let alive = true
-    setRateState('loading')
-    const side = type === 'income' ? 'compra' : 'venta'
-    fetchRate(S.settings.rateKind || 'bolsa', date, side)
-      .then((v) => { if (alive) { setRateStr(String(v).replace('.', ',')); setRateState('ok') } })
-      .catch(() => { if (alive) setRateState('error') })
+    findRate(() => alive && !manualRate.current)
     return () => { alive = false }
   }, [open, currency, date, type])
+
+  function findRate(still = () => true) {
+    setRateState('loading')
+    fetchRate(S.settings.rateKind || 'bolsa', date, type === 'income' ? 'compra' : 'venta')
+      .then((v) => { if (still()) { setRateStr(String(v).replace('.', ',')); setRateState('ok') } })
+      .catch(() => { if (still()) setRateState('error') })
+  }
+  // la cotización guardada o escrita a mano no cambia sola con la fecha: se ofrece buscar la de ese día
+  const offerRate = currency === 'USD' && rateState !== 'loading' && ((rateState === 'manual') || (editing && tx.rate && rateState === 'idle' && date !== tx.date))
 
   const raw = parseAmount(amountStr)
   const rate = parseAmount(rateStr) / 100
@@ -130,6 +137,7 @@ export function TxSheet({ open, tx, initialType = 'expense', onClose }) {
     const saved = await saveTx(obj)
     if (accountId !== S.settings.defaultAccountId) saveSettings({ defaultAccountId: accountId })
     onClose()
+    if (!editing && isCommission(saved)) onCommission?.(saved.id)
     const other = !editing && dupesOf(saved.id)[0]?.txs.find((t) => t.id !== saved.id)
     const odd = !editing && unusualAmount(saved)
     if (editing) toast('Cambios guardados')
@@ -178,10 +186,11 @@ export function TxSheet({ open, tx, initialType = 'expense', onClose }) {
         {currency === 'USD' && (
           <div class="rate-row">
             <label>Cotización {RATE_KINDS.find((k) => k.id === (S.settings.rateKind || 'bolsa'))?.name}
-              <input inputmode="decimal" value={rateStr} onInput={(e) => { setRateStr(e.currentTarget.value); setRateState('manual') }} placeholder="—" />
+              <input inputmode="decimal" value={rateStr} onInput={(e) => { setRateStr(e.currentTarget.value); setRateState('manual'); manualRate.current = true }} placeholder="—" />
             </label>
             <span class="rate-info">
               {rateState === 'loading' ? 'Buscando cotización…' : rateState === 'error' && !rateStr ? 'Sin conexión: escribila a mano' : valid ? `= ${money(ars)}` : ''}
+              {offerRate && <> <button class="link-btn inline" onClick={() => { manualRate.current = false; findRate() }}>Buscar la del {ddmm(date)}</button></>}
             </span>
           </div>
         )}
@@ -230,7 +239,7 @@ export function TxSheet({ open, tx, initialType = 'expense', onClose }) {
                 <div class="name-chips">
                   {names.map((n) => {
                     const p = prevPerson(n)
-                    return <span class={`chip on name-chip${p?.paidId ? ' paid' : ''}`}>{n}{p?.paidId ? ' ✓' : ''}<button aria-label={`Quitar ${n}`} onClick={() => setNames(names.filter((x) => x !== n))}>×</button></span>
+                    return <span class={`chip on name-chip${p && isPaid(p) ? ' paid' : ''}`}>{n}{p && isPaid(p) ? ' ✓' : ''}<button aria-label={`Quitar ${n}`} onClick={() => setNames(names.filter((x) => x !== n))}>×</button></span>
                   })}
                   <input class="name-input" placeholder={names.length ? 'Otro nombre' : 'Nombre (ej: Juan)'} value={nameStr} enterkeyhint="next" aria-label="Nombre"
                     onInput={(e) => { const v = e.currentTarget.value; if (v.endsWith(',')) addName(v.slice(0, -1)); else setNameStr(v) }}

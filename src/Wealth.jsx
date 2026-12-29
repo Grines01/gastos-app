@@ -71,7 +71,7 @@ export function WealthPage() {
       ) : <p class="fine pad-x">Todavía no sacaste ninguna foto de tus saldos.</p>}
 
       <div class="pad-x wl-actions">
-        <button class="btn primary" onClick={() => setSnapEdit({ date: today(), rate: last?.rate || null, values: { ...(last?.values || {}) } })}><Icon name="plus" size={18} /> Nueva foto</button>
+        <button class="btn primary" onClick={() => setSnapEdit({ date: today(), rate: null, values: { ...(last?.values || {}) } })}><Icon name="plus" size={18} /> Nueva foto</button>
       </div>
 
       {s && (
@@ -141,7 +141,7 @@ function SnapSheet({ snap, onClose }) {
   useEffect(() => { // dólar MEP del día de la foto
     if (!v || v.id || v.rateStr) return
     let alive = true; setRateState('loading')
-    fetchRate('bolsa', v.date, 'venta').then((r) => alive && (setV((o) => ({ ...o, rateStr: String(r).replace('.', ',') })), setRateState('ok'))).catch(() => alive && setRateState('error'))
+    fetchRate('bolsa', v.date, 'venta').then((r) => alive && (setV((o) => (o.rateStr ? o : { ...o, rateStr: String(r).replace('.', ',') })), setRateState('ok'))).catch(() => alive && setRateState('error'))
     return () => { alive = false }
   }, [v?.date, !!v])
   if (!snap || !v) return null
@@ -160,8 +160,8 @@ function SnapSheet({ snap, onClose }) {
     <Sheet open title={snap.id ? 'Editar foto' : 'Nueva foto'} onClose={onClose}>
       <div class="form">
         <div class="field-row two" style={{ paddingTop: 0 }}>
-          <label class="sel"><span>Fecha</span><input type="date" value={v.date} onInput={(e) => e.currentTarget.value && setV({ ...v, date: e.currentTarget.value, rateStr: v.id ? v.rateStr : '' })} /></label>
-          <label class="sel"><span>Dólar MEP {rateState === 'loading' ? '(buscando…)' : ''}</span><input inputmode="decimal" value={v.rateStr} placeholder={rateState === 'error' ? 'Escribila' : '—'} onInput={(e) => setV({ ...v, rateStr: e.currentTarget.value })} /></label>
+          <label class="sel"><span>Fecha</span><input type="date" value={v.date} onInput={(e) => e.currentTarget.value && setV({ ...v, date: e.currentTarget.value, rateStr: v.id || v.rateManual ? v.rateStr : '' })} /></label>
+          <label class="sel"><span>Dólar MEP {rateState === 'loading' ? '(buscando…)' : ''}</span><input inputmode="decimal" value={v.rateStr} placeholder={rateState === 'error' ? 'Escribila' : '—'} onInput={(e) => setV({ ...v, rateStr: e.currentTarget.value, rateManual: !!e.currentTarget.value })} /></label>
         </div>
         <p class="fine">Saldos de hoy. Vienen precargados con la foto anterior: cambiá solo lo que se movió.</p>
         {accs.map((a) => (

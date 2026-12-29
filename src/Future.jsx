@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { S, put, remove, saveSettings, catById, defaultAccountId, today } from './lib/store.js'
 import { money as money0, parseAmount, monthName, monthShort } from './lib/format.js'
-import { occurrences, expectedAmount, findPayment, suggest, dateIn, words } from './lib/recurring.js'
+import { occurrences, expectedAmount, findPayment, suggest, dateIn, keyFrom, matchesKey } from './lib/recurring.js'
 import { nextDates } from './lib/cards.js'
 import { StackBars, Legend } from './charts.jsx'
 import { Icon, Seg, Sheet, toast, confirmDialog } from './ui.jsx'
@@ -35,16 +35,23 @@ export function pendingThisMonth() {
 
 // ---------- Proyección única (Resumen y Pagos futuros usan la misma) ----------
 // Por mes: cuotas por tarjeta + pagos automáticos + otros fijos (estimado).
-// "Otros fijos" = gastos con etiqueta Fijo del último mes completo que no son cuotas ni pagos automáticos
+// "Otros fijos" = promedio de los últimos 3 meses completos de los gastos con etiqueta Fijo que no son cuotas ni pagos automáticos
 // (gimnasio, expensas, inglés…). Así nada se cuenta dos veces.
 const isFijo = (t) => (t.tagIds || []).some((id) => S.tags.find((x) => x.id === id)?.name.toLowerCase() === 'fijo')
-const isAuto = (t) => !!t.recurringId || S.recurring.some((r) => r.key && words(t).includes(r.key))
+const isAuto = (t) => !!t.recurringId || S.recurring.some((r) => matchesKey(r, t))
+const otherFixed = (k) => S.txs.filter((t) => t.type === 'expense' && t.date.startsWith(k) && isFijo(t) && !t.installment && !isAuto(t))
+// Los últimos 3 meses completos con gastos: { k, total } (un solo mes queda corto si falta cargar algo)
+function fixedMonths(t0 = today()) {
+  const y = +t0.slice(0, 4), m = +t0.slice(5, 7)
+  return [1, 2, 3].map((i) => dateIn(y, m - i, 1).slice(0, 7))
+    .filter((k) => S.txs.some((t) => t.type === 'expense' && t.date.startsWith(k)))
+    .map((k) => ({ k, total: otherFixed(k).reduce((s, t) => s + t.amount, 0) }))
+}
+const avgOf = (ms) => (ms.length ? Math.round(ms.reduce((s, x) => s + x.total, 0) / ms.length) : 0)
 export function projection(nMonths = 6) {
   const t0 = today(), y = +t0.slice(0, 4), m = +t0.slice(5, 7)
   const exp = S.txs.filter((t) => t.type === 'expense')
-  const last = dateIn(y, m - 1, 1).slice(0, 7)
-  const otherFixed = (k) => exp.filter((t) => t.date.startsWith(k) && isFijo(t) && !t.installment && !isAuto(t))
-  const otrosEst = otherFixed(last).reduce((s, t) => s + t.amount, 0)
+  const otrosEst = avgOf(fixedMonths(t0))
   const otrosPaidNow = otherFixed(t0.slice(0, 7)).filter((t) => t.date <= t0).reduce((s, t) => s + t.amount, 0)
   const cards = S.cards.filter((c) => exp.some((t) => t.installment?.cardId === c.id && t.date > t0))
   const noCard = exp.some((t) => t.installment && t.date > t0 && !S.cards.some((c) => c.id === t.installment.cardId))
@@ -64,7 +71,7 @@ export function projection(nMonths = 6) {
     row.total = row.cuotas + row.auto + row.otros
     return row
   })
-  return { rows, series: series.filter((sr) => rows.some((r) => r[sr.key] > 0)), lastLabel: cap(monthName(+last.slice(5, 7) - 1)) }
+  return { rows, series: series.filter((sr) => rows.some((r) => r[sr.key] > 0)) }
 }
 
 // Compras en cuotas con cuotas por pagar
@@ -92,11 +99,11 @@ export function seriesDetail(key, k) {
   }
   if (key === 'otros') {
     const lastK = dateIn(+t0.slice(0, 4), +t0.slice(5, 7) - 1, 1).slice(0, 7)
-    const items = exp.filter((t) => t.date.startsWith(lastK) && isFijo(t) && !t.installment && !isAuto(t)).sort((a, b) => b.amount - a.amount)
+    const items = otherFixed(lastK).sort((a, b) => b.amount - a.amount)
       .map((t) => ({ name: t.note || catById(t.categoryId)?.name || 'Sin categoría', sub: `${ddmm(t.date)} · ${catById(t.categoryId)?.name || 'Sin categoría'}`, amount: t.amount, tx: t }))
-    const paidNow = cur ? exp.filter((t) => t.date.startsWith(k) && t.date <= t0 && isFijo(t) && !t.installment && !isAuto(t)).reduce((s, t) => s + t.amount, 0) : 0
+    const paidNow = cur ? otherFixed(k).filter((t) => t.date <= t0).reduce((s, t) => s + t.amount, 0) : 0
     const lm = monthName(+lastK.slice(5, 7) - 1)
-    return { items, note: `Estimado con los gastos con etiqueta Fijo de ${lm} (sin cuotas ni pagos automáticos).${paidNow ? ` Este mes ya pagaste ${money(paidNow)} de esto.` : ''}`, listTitle: `Fijos de ${lm}` }
+    return { items, note: `Estimado: promedio de los gastos con etiqueta Fijo, sin cuotas ni pagos automáticos (${fixedMonths(t0).map((x) => `${monthName(+x.k.slice(5, 7) - 1)} ${money(x.total)}`).join(', ')}).${paidNow ? ` Este mes ya pagaste ${money(paidNow)} de esto.` : ''}`, listTitle: `Fijos de ${lm}` }
   }
   const inCard = (t) => (key === 'none' ? !S.cards.some((c) => c.id === t.installment.cardId) : t.installment.cardId === key)
   return {
@@ -136,7 +143,7 @@ function DetailSheet({ pick, rows, series, onClose, onEdit, onOpen }) {
 export function ProjectionCard({ onOpen, onEdit, months = 6 }) {
   const [pick, setPick] = useState(null)
   const [sel, setSel] = useState(null)
-  const { rows, series, lastLabel } = projection(months)
+  const { rows, series } = projection(months)
   const inst = activeInstallments()
   const next = rows[1]
   if (!rows.some((r) => r.total > 0)) return null
@@ -165,7 +172,7 @@ export function ProjectionCard({ onOpen, onEdit, months = 6 }) {
           <div class="fx-row fx-h" role="row"><span>Mes</span><span>Cuotas</span><span>Fijos</span><span>Total</span></div>
           {rows.map((r) => <div class="fx-row" role="row"><span>{r.label} {r.k.slice(2, 4)}</span><span class="num">{r.cuotas ? money(r.cuotas) : '—'}</span><span class="num">{money(r.auto + r.otros)}</span><b class="num">{money(r.total)}</b></div>)}
         </div>
-        <p class="fine">Fijos = pagos automáticos + otros gastos con etiqueta Fijo (estimados con {lastLabel}). El mes actual muestra solo lo que falta.</p>
+        <p class="fine">Fijos = pagos automáticos + otros gastos con etiqueta Fijo (promedio de los últimos 3 meses). El mes actual muestra solo lo que falta.</p>
       </details>
       <DetailSheet pick={pick} rows={rows} series={series} onClose={() => setPick(null)} onEdit={onEdit} onOpen={onOpen} />
     </section>
@@ -296,7 +303,7 @@ function RecurringSheet({ r, onClose }) {
     if (!(cents > 0)) return toast('Escribí el monto aproximado')
     if (!(day >= 1 && day <= 31)) return toast('El día va del 1 al 31')
     if (v.method === 'card' && !v.cardId) return toast('Elegí la tarjeta, o cargala en Más → Tarjetas')
-    const key = (v.key || v.name).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length >= 3)[0] || ''
+    const key = keyFrom(v.key || v.name)
     const obj = { ...v, name: v.name.trim(), key, day, month: Number(v.month) || 1, start: v.start || today().slice(0, 7),
       amount: usd ? Math.round(cents * (S.fx ? Object.values(S.fx).at(-1) : v.rate || 0)) || v.amount || 0 : cents, origAmount: usd ? cents : null }
     if (usd && !obj.rate && S.fx) obj.rate = Object.values(S.fx).at(-1)

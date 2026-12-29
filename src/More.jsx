@@ -14,12 +14,14 @@ import { FuturePage } from './Future.jsx'
 import { DebtsPage } from './Debts.jsx'
 import { ReviewPage, reviewProgress } from './Review.jsx'
 import { WealthPage } from './Wealth.jsx'
+import { MonoPage, monoHeadline } from './Mono.jsx'
 import { PlanPage, planHeadline } from './Plan.jsx'
 import { owedSummary } from './lib/split.js'
 
 export function More({ page, setPage, onImport, nPending, openPending, onEdit }) {
   if (page === 'dupes') return <Sub title="Posibles duplicados" back={() => setPage(null)}><DupesPage onEdit={onEdit} /></Sub>
   if (page === 'plan') return <Sub title="Plan" back={() => setPage(null)}><PlanPage /></Sub>
+  if (page === 'mono') return <Sub title="Monotributo" back={() => setPage(null)}><MonoPage /></Sub>
   if (page === 'wealth') return <Sub title="Patrimonio" back={() => setPage(null)}><WealthPage /></Sub>
   if (page === 'review') return <Sub title="Revisión de datos" back={() => setPage(null)}><ReviewPage onEdit={onEdit} /></Sub>
   if (page === 'debts') return <Sub title="Te deben" back={() => setPage(null)}><DebtsPage onEdit={onEdit} /></Sub>
@@ -48,6 +50,7 @@ export function More({ page, setPage, onImport, nPending, openPending, onEdit })
       <ul class="menu">
         <li><button onClick={() => setPage('debts')}><span>Te deben</span><small>{owedSummary().total ? money(owedSummary().total, { decimals: false }) : ''}</small><Icon name="right" size={18} /></button></li>
         <li><button onClick={() => setPage('wealth')}><span>Patrimonio</span><small>{S.snapshots.length ? `${S.snapshots.length} fotos` : ''}</small><Icon name="right" size={18} /></button></li>
+        <li><button onClick={() => setPage('mono')}><span>Monotributo</span><small>{monoHeadline()}</small><Icon name="right" size={18} /></button></li>
         <li><button onClick={() => setPage('future')}><span>Pagos futuros</span><small>{S.recurring.length || ''}</small><Icon name="right" size={18} /></button></li>
         <li><button onClick={() => setPage('cards')}><span>Tarjetas</span><small>{S.cards.length || ''}</small><Icon name="right" size={18} /></button></li>
         <li><button onClick={() => setPage('budgets')}><span>Presupuestos</span><small>{S.budgets.length || ''}</small><Icon name="right" size={18} /></button></li>
@@ -231,7 +234,7 @@ function Rules() {
   const label = (r) => r.action === 'skip' ? 'Ignorar' : r.action === 'transfer' ? `Transferencia a ${accById(r.toAccountId)?.name || '?'}` : catById(r.categoryId) ? `${catById(r.categoryId).emoji} ${catById(r.categoryId).name}` : '?'
   return (
     <>
-      <p class="fine pad-x">Si la descripción del banco contiene el texto de la izquierda, el movimiento se propone así.</p>
+      <p class="fine pad-x">Si la descripción del banco contiene las palabras de la izquierda, el movimiento se propone así.</p>
       <ul class="menu">
         {[...S.rules].sort((a, b) => a.pattern.localeCompare(b.pattern)).map((r) => (
           <li><div class="row-static"><span class="rule-pat">{r.pattern}</span><small>{label(r)}{r.note ? ` (${r.note})` : ''}</small>
