@@ -90,27 +90,37 @@ export function splitIncome(amountUsd, p = plan()) {
 
 // ---------- comisiones para repartir ----------
 // Una comisión es un ingreso cuya categoría dice "comisión". Desde que existe el plan, cada una se reparte una vez.
-// Lo hecho queda en planState.splits[id del ingreso] = { rows: [{ to, label, pct, usd, done }] }
+// Lo hecho queda en planState.splits[id del ingreso] = { rows: [{ to, label, pct, usd, done }], custom }
 export const isCommission = (t) => !!plan()?.split?.length && t.type === 'income' && !t.splitOf && /comision/.test(norm(S.categories.find((c) => c.id === t.categoryId)?.name))
 export function splitOf(t) {
   const usd = usdOf(t), saved = planState().splits?.[t.id]
-  // si ya apartaste algo, el reparto queda como estaba; si no, sigue al monto y al avance de hoy
-  return { usd, rows: saved?.rows.some((r) => r.done) ? saved.rows : splitIncome(usd).map((r) => ({ ...r, done: false })) }
+  // si ya apartaste algo o cambiaste los montos, el reparto queda como estaba; si no, sigue al monto y al avance de hoy
+  // net: lo que se reparte. Puede ser menos que el ingreso (ej. si te descontaron el costo del cobro)
+  const rows = saved?.custom || saved?.rows.some((r) => r.done) ? saved.rows : splitIncome(usd).map((r) => ({ ...r, done: false }))
+  return { usd, rows, net: rows.reduce((s, r) => s + r.usd, 0) }
 }
 export function pendingSplits(t0 = today()) {
   const since = plan()?.createdAt || ''
   return S.txs.filter((t) => t.date >= since && t.date <= t0 && isCommission(t) && !splitOf(t).rows.every((r) => r.done))
 }
-// Marca (o desmarca) una parte. En las metas que se llevan a mano, también suma (o resta) lo apartado
-export function togglePart(t, to) {
-  const st = planState(), rows = splitOf(t).rows.map((r) => (r.to === to ? { ...r, done: !r.done } : r))
-  const r = rows.find((x) => x.to === to), g = plan().goals.find((x) => x.id === to)
-  const next = { ...st, splits: { ...(st.splits || {}), [t.id]: { rows } } }
-  if (g && g.kind !== 'budget' && g.source === 'manual') {
-    const cur = st.saved?.[to] ?? g.startUsd ?? 0
-    next.saved = { ...(st.saved || {}), [to]: Math.max(0, Math.round((cur + (r.done ? r.usd : -r.usd)) * 100) / 100) }
+// Guarda el reparto de una comisión. En las metas que se llevan a mano, lo apartado sube o baja según lo que cambió en las partes marcadas
+function saveSplit(t, rows, custom) {
+  const st = planState(), saved = { ...(st.saved || {}) }
+  const done = (list, id) => list.filter((r) => r.to === id && r.done).reduce((s, r) => s + r.usd, 0)
+  const before = splitOf(t).rows
+  for (const g of plan().goals) {
+    if (g.kind === 'budget' || g.source !== 'manual') continue
+    const diff = done(rows, g.id) - done(before, g.id)
+    if (diff) saved[g.id] = Math.max(0, Math.round(((saved[g.id] ?? g.startUsd ?? 0) + diff) * 100) / 100)
   }
-  return next
+  return { ...st, saved, splits: { ...(st.splits || {}), [t.id]: { rows, ...(custom ? { custom: true } : {}) } } }
+}
+// Marca (o desmarca) una parte
+export const togglePart = (t, to) => saveSplit(t, splitOf(t).rows.map((r) => (r.to === to ? { ...r, done: !r.done } : r)), planState().splits?.[t.id]?.custom)
+// Montos elegidos a mano, solo para esta comisión: [{ to, label, usd, done }]. Las partes en cero se sacan
+export function customSplit(t, list) {
+  const parts = list.filter((r) => r.usd > 0), net = parts.reduce((s, r) => s + r.usd, 0)
+  return saveSplit(t, parts.map(({ to, label, usd: u, done }) => ({ to, label, usd: u, pct: (u / net) * 100, done: !!done, moved: [] })), true)
 }
 
 // En qué escenario estás: promedio de los últimos 3 meses completos (ingresos sin reintegros, gasto real), en US$

@@ -627,3 +627,8 @@ h1, h2, h3, p { margin: 0; }
 .inv-rate { display: flex; align-items: center; gap: 8px; padding-left: 30px; font-size: 13px; color: var(--ink2); }
 .inv-rate input { width: 130px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface); color: var(--ink); }
 .file-btn.busy { opacity: .6; }
+.pl-split li.split-edit { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 8px 10px; }
+.split-edit .affix, .split-edit input { min-width: 0; width: 100%; box-sizing: border-box; }
+.split-edit > span, .split-name { grid-column: 1 / -1; }
+.split-name { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); }
+.split-links { display: flex; justify-content: space-between; }

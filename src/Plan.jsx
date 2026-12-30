@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks'
 import { S, saveSettings, catById, today } from './lib/store.js'
-import { parseAmount, monthName } from './lib/format.js'
-import { plan, planState, parsePlan, goalProgress, splitIncome, actuals, nearestScenario, dueReminders, upcomingReminders, splitOf, pendingSplits, togglePart } from './lib/plan.js'
+import { parseAmount, monthName, uid } from './lib/format.js'
+import { plan, planState, parsePlan, goalProgress, splitIncome, actuals, nearestScenario, dueReminders, upcomingReminders, splitOf, pendingSplits, togglePart, customSplit } from './lib/plan.js'
 import { wealthHeadline } from './Wealth.jsx'
 import { Sheet, toast, confirmDialog } from './ui.jsx'
 
@@ -75,8 +75,8 @@ export function PlanPage({ openWealth }) {
         <section class="card">
           <h2>Comisiones para repartir</h2>
           <ul class="wl-list">
-            {toSplit.map((t) => { const { usd: u, rows } = splitOf(t), n = rows.filter((r) => r.done).length
-              return <li><button onClick={() => setSplit(t.id)}><span>{t.note || catById(t.categoryId)?.name}<small>{ddmm(t.date)} · {n ? `${n} de ${rows.length} partes apartadas` : 'sin repartir'}</small></span><b class="num">{usd(u)}</b></button></li> })}
+            {toSplit.map((t) => { const { net, rows } = splitOf(t), n = rows.filter((r) => r.done).length
+              return <li><button onClick={() => setSplit(t.id)}><span>{t.note || catById(t.categoryId)?.name}<small>{ddmm(t.date)} · {n ? `${n} de ${rows.length} partes apartadas` : 'sin repartir'}</small></span><b class="num">{usd(net)}</b></button></li> })}
           </ul>
         </section>
       )}
@@ -165,20 +165,83 @@ const capText = (r) => `${r.capped ? ' · con esto se completa' : ''}${r.extra ?
 export function SplitSheet({ id, onClose }) {
   const t = id && S.txs.find((x) => x.id === id)
   if (!t || !plan()) return null
-  const { usd: total, rows } = splitOf(t)
+  return <SplitBody key={t.id} t={t} onClose={onClose} />
+}
+
+function SplitBody({ t, onClose }) {
+  const [edit, setEdit] = useState(false)
+  const { usd: income, net, rows } = splitOf(t)
   const all = rows.every((r) => r.done)
+  if (edit) return <SplitEdit t={t} income={income} net={net} rows={rows} onClose={onClose} back={() => setEdit(false)} />
+  const off = t.currency === 'USD' ? income - net : 0 // repartís menos, o el ingreso cambió después
   return (
-    <Sheet open title={`Repartir ${usd(total)}`} onClose={onClose}>
+    <Sheet open title={`Repartir ${usd(net)}`} onClose={onClose}>
       <div class="form">
         <p class="fine">Marcá cada parte cuando la apartes o la transfieras. Lo que quede sin marcar te espera en Plan.</p>
+        {off >= 1 && <p class="fine">Es menos que el ingreso ({usd(income)}): {usd(off)} quedan fuera del reparto.</p>}
+        {off <= -1 && <p class="fine neg">Las partes suman {usd(-off)} más que el ingreso: tocá "Cambiar montos".</p>}
         <ul class="pl-split">
           {rows.map((r) => {
             const g = plan().goals.find((x) => x.id === r.to)
             return <li><label class="remember split-part"><input type="checkbox" checked={r.done} onChange={() => saveSettings({ planState: togglePart(t, r.to) })} />
-              <span>{r.label}<small>{r.pct}%{capText(r)}{g?.source === 'manual' ? ' · se suma a lo apartado' : ''}</small></span><b class="num">{usd(r.usd)}</b></label></li>
+              <span>{r.label}<small>{pct1(r.pct)}%{capText(r)}{g?.source === 'manual' ? ' · se suma a lo apartado' : ''}</small></span><b class="num">{usd(r.usd)}</b></label></li>
           })}
         </ul>
+        <button class="btn ghost" onClick={() => setEdit(true)}>Cambiar montos</button>
         <button class={`btn ${all ? 'primary' : 'ghost'}`} onClick={onClose}>{all ? 'Listo' : 'Seguir después'}</button>
+      </div>
+    </Sheet>
+  )
+}
+
+const pct1 = (v) => v.toLocaleString('es-AR', { maximumFractionDigits: 1 })
+const inp = (v, d = 2) => v.toLocaleString('es-AR', { maximumFractionDigits: d, useGrouping: false })
+const numOf = (s) => { const v = parseAmount(s) / 100; return v > 0 ? v : 0 }
+
+// Montos y porcentajes de esta comisión: al tocar uno se calcula el otro. El plan no cambia
+function SplitEdit({ t, income, net, rows, onClose, back }) {
+  const [netStr, setNetStr] = useState(inp(net))
+  const total = numOf(netStr)
+  const pctOf = (u, of = total) => inp(of ? (u / of) * 100 : 0, 1)
+  // p: porcentaje exacto; pctStr es el que se ve, redondeado
+  const row = (r) => ({ to: r.to, label: r.label, done: !!r.done, usdStr: inp(r.usd), pctStr: pctOf(r.usd), p: total ? (r.usd / total) * 100 : 0 })
+  const [list, setList] = useState(() => {
+    const missing = splitIncome(total).filter((r) => !rows.some((x) => x.to === r.to)).map((r) => ({ ...r, usd: 0 }))
+    return [...rows, ...missing].map(row)
+  })
+  const set = (to, patch) => setList((l) => l.map((r) => (r.to === to ? { ...r, ...patch } : r)))
+  // al cambiar cuánto repartís, las partes sin apartar mantienen su porcentaje
+  const changeNet = (v) => {
+    const n = numOf(v); setNetStr(v)
+    if (n) setList((l) => l.map((r) => (r.done ? { ...r, pctStr: pctOf(numOf(r.usdStr), n), p: (numOf(r.usdStr) / n) * 100 } : { ...r, usdStr: inp((n * r.p) / 100) })))
+  }
+  const over = t.currency === 'USD' && total - income >= 1
+  const left = Math.round((total - list.reduce((s, r) => s + numOf(r.usdStr), 0)) * 100) / 100
+  const ok = total > 0 && Math.abs(left) < 1 && !over, unnamed = list.some((r) => r.extra && numOf(r.usdStr) > 0 && !r.label.trim())
+  const add = () => setList((l) => [...l, { to: `x-${uid()}`, label: '', extra: true, done: false, usdStr: left > 0 ? inp(left) : '', pctStr: left > 0 ? pctOf(left) : '', p: left > 0 ? (left / total) * 100 : 0 }])
+  const reset = () => setList((l) => splitIncome(total).map((r) => row({ ...r, done: l.find((x) => x.to === r.to)?.done })))
+  const save = async () => {
+    await saveSettings({ planState: customSplit(t, list.map((r) => ({ to: r.to, label: r.label.trim(), done: r.done, usd: numOf(r.usdStr) }))) })
+    back(); toast('Reparto guardado')
+  }
+  return (
+    <Sheet open title="Cambiar el reparto" onClose={onClose}>
+      <div class="form">
+        <p class="fine">Cambiá el monto o el porcentaje. Vale solo para esta comisión: tu plan queda igual. Lo que dejes en cero se saca.</p>
+        <label class="sel"><span>Cuánto repartir <small>(ingreso: {usd(income)})</small></span><span class="affix"><i>US$</i><input inputmode="decimal" value={netStr} onInput={(e) => changeNet(e.currentTarget.value)} /></span></label>
+        <ul class="pl-split">
+          {list.map((r) => (
+            <li class="split-edit" key={r.to}>
+              {r.extra ? <input class="split-name" value={r.label} placeholder="Nombre del destino" aria-label="Nombre del destino" onInput={(e) => set(r.to, { label: e.currentTarget.value })} />
+                : <span>{r.label}{r.done && <small>ya apartado</small>}</span>}
+              <label class="affix"><i>US$</i><input inputmode="decimal" aria-label={`Monto de ${r.label}`} value={r.usdStr} placeholder="0" onInput={(e) => { const v = e.currentTarget.value; set(r.to, { usdStr: v, pctStr: pctOf(numOf(v)), p: total ? (numOf(v) / total) * 100 : 0 }) }} /></label>
+              <label class="affix pct"><input inputmode="decimal" aria-label={`Porcentaje de ${r.label}`} value={r.pctStr} placeholder="0" onInput={(e) => { const v = e.currentTarget.value; set(r.to, { pctStr: v, p: numOf(v), usdStr: inp((total * numOf(v)) / 100) }) }} /><i>%</i></label>
+            </li>
+          ))}
+        </ul>
+        <div class="split-links"><button class="link-btn" onClick={add}>+ Agregar destino</button><button class="link-btn" onClick={reset}>Volver al plan</button></div>
+        <button class="btn primary" disabled={!ok || unnamed} onClick={save}>{over ? 'Es más que el ingreso' : !total ? 'Poné cuánto repartir' : !ok ? (left > 0 ? `Faltan repartir ${usd(left)}` : `Te pasás por ${usd(-left)}`) : unnamed ? 'Poné nombre al destino' : 'Guardar reparto'}</button>
+        <button class="btn ghost" onClick={back}>Cancelar</button>
       </div>
     </Sheet>
   )
