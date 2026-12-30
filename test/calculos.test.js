@@ -7,7 +7,7 @@ import { propose, findRule } from '../src/lib/importer.js'
 import { projectClose } from '../src/lib/metrics.js'
 import { isOpen } from '../src/lib/split.js'
 import { evalWindow, monoStatus, categoryFor, limitsStale, DEFAULT_LIMITS } from '../src/lib/mono.js'
-import { splitIncome, isCommission, splitOf, togglePart } from '../src/lib/plan.js'
+import { splitIncome, isCommission, splitOf, togglePart, customSplit } from '../src/lib/plan.js'
 
 const tx = (o) => ({ id: Math.random().toString(36), type: 'expense', accountId: 'a', toAccountId: null, categoryId: null, tagIds: [], note: '', currency: 'ARS', source: 'manual', ...o })
 beforeEach(() => Object.assign(S, { accounts: [{ id: 'a', name: 'Banco' }, { id: 'b', name: 'Inversiones' }], categories: [], tags: [], txs: [], rules: [], snapshots: [], invoices: [], settings: {} }))
@@ -82,4 +82,18 @@ test('comisión: reparto, tope por meta y lo apartado', () => {
   assert.deepEqual(usd(splitOf(t).rows), { largo: 200, fondo: 200, viaje: 300, disfrute: 300 }) // no cambia al cumplirse la meta
   S.settings.planState = togglePart(t, 'fondo')
   assert.equal(S.settings.planState.saved.fondo, 800)
+  // montos a mano: suman lo editado, sobreviven a desmarcar y se corrigen si ya estaban apartados
+  S.settings.planState = customSplit(t, [{ to: 'viaje', usd: 650 }, { to: 'largo', usd: 250 }, { to: 'fondo', usd: 0 }, { to: 'x-1', label: 'Impuestos', usd: 100 }])
+  assert.deepEqual(usd(splitOf(t).rows), { viaje: 650, largo: 250, 'x-1': 100 })
+  S.settings.planState = togglePart(t, 'viaje')
+  assert.equal(S.settings.planState.saved.viaje, 650)
+  S.settings.planState = customSplit(t, splitOf(t).rows.map((r) => (r.to === 'viaje' ? { ...r, usd: 600 } : r.to === 'largo' ? { ...r, usd: 300 } : r)))
+  assert.equal(S.settings.planState.saved.viaje, 600)
+  S.settings.planState = togglePart(t, 'viaje')
+  assert.equal(S.settings.planState.saved.viaje, 0)
+  assert.deepEqual(usd(splitOf(t).rows), { viaje: 600, largo: 300, 'x-1': 100 })
+  // menos que el ingreso, y el ingreso editado después: lo elegido no cambia
+  S.settings.planState = customSplit(t, [{ to: 'viaje', usd: 490 }, { to: 'largo', usd: 490 }])
+  const o = splitOf({ ...t, origAmount: 110000 })
+  assert.deepEqual([o.usd, o.net, o.rows[0].pct], [1100, 980, 50])
 })
